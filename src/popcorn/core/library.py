@@ -83,7 +83,10 @@ def _bind_backward(op: Dispatcher, signature: inspect.Signature, tensor_at: list
                 if needed:
                     leaves.append(arguments[i])
             output = op(*arguments)
-            return list(torch.autograd.grad(output, leaves, grad_output))
+            if not leaves or not output.requires_grad:
+                return [torch.zeros_like(leaf) for leaf in leaves]
+            grads = torch.autograd.grad(output, leaves, grad_output, allow_unused=True)
+            return [torch.zeros_like(leaf) if g is None else g for leaf, g in zip(leaves, grads)]
 
     def fake(*all_args: Any) -> list[torch.Tensor]:
         _, *arguments, needs_input_grad = all_args
@@ -161,13 +164,14 @@ def _bind_unit_vjp(op: Dispatcher, signature: inspect.Signature, tensor_at: list
                 if needed:
                     leaves.append(local[i])
             out = op(*local)
-            if not leaves:
+            if not leaves or not out.requires_grad:
                 return (out.detach(), *(_placeholder(values[i], ref) for i in tensor_at))
-            grads = torch.autograd.grad(out, leaves, torch.ones_like(out))
+            grads = torch.autograd.grad(out, leaves, torch.ones_like(out), allow_unused=True)
         unit = []
         it = iter(grads)
         for i, needed in zip(tensor_at, needs):
-            unit.append(next(it).detach() if needed else _placeholder(values[i], ref))
+            g = next(it) if needed else None
+            unit.append(g.detach() if g is not None else _placeholder(values[i], ref))
         return (out.detach(), *unit)
 
     def fake(*args: Any, **kwargs: Any) -> tuple[torch.Tensor, ...]:

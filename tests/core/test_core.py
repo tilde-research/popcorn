@@ -1145,6 +1145,33 @@ class TestTorchOp:
         assert torch.allclose(x.grad, xr.grad, atol=1e-6)
         assert torch.allclose(w.grad, wr.grad, atol=1e-6)
 
+    def test_grad_allows_unused_and_detached_inputs(self):
+        from jaxtyping import Float
+        from popcorn.core.dispatcher import Dispatcher
+        from popcorn.core.library import bind_torch_op
+
+        def _vec_op(x: Float[torch.Tensor, "n"], unused: Float[torch.Tensor, "n"]) -> Float[torch.Tensor, "n"]:
+            return x * 2.0
+
+        vec_disp = Dispatcher(_vec_op, name="test_unused_vec_op")
+        bind_torch_op(vec_disp)
+        x = torch.randn(4, requires_grad=True)
+        u = torch.randn(4, requires_grad=True)
+        vec_disp.torch_op(x, u).sum().backward()
+        assert torch.allclose(x.grad, torch.full_like(x, 2.0))
+        assert torch.allclose(u.grad, torch.zeros_like(u))
+
+        def _scalar_op(x: Float[torch.Tensor, "n"], unused: Float[torch.Tensor, "n"]) -> Float[torch.Tensor, ""]:
+            return (x * 0.0).detach().sum()
+
+        scalar_disp = Dispatcher(_scalar_op, name="test_detached_scalar_op")
+        bind_torch_op(scalar_disp)
+        x2 = torch.randn(4, requires_grad=True)
+        u2 = torch.randn(4, requires_grad=True)
+        scalar_disp.torch_op_train(x2, u2).backward()
+        assert torch.allclose(x2.grad, torch.zeros_like(x2))
+        assert torch.allclose(u2.grad, torch.zeros_like(u2))
+
 
 class TestKernelAmbient:
     def test_adapter_calls_source(self):
